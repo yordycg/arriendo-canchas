@@ -1,0 +1,13 @@
+version: 1
+base: develop
+remote: origin
+integrate: pr
+# T1 limitado a proceso: el codigo, el esquema y las decisiones de diseno los
+# defiende el autor. `docs/database/**` queda fuera a proposito: su regla obliga
+# a actualizarlo en el mismo commit que el esquema.
+t1:
+  - TASKS.md
+  - docs/ai-log.md
+  - docs/templates/**
+limits: { lines: 60, files: 3 }
+checks: ["just check"]
