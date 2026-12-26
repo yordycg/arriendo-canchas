@@ -78,13 +78,13 @@ db-reset:
 format:
     @[ -x {{DJLINT}} ] || { echo "Falta {{VENV}}. Ejecuta: just setup"; exit 1; }
     {{DJLINT}} . --reformat --indent 2 --ignore "H021,H030,H031,D018"
-    npx prettier --write "**/static/**/*.{js,css}" "README.md" "TASKS.md"
+    npx prettier --write "**/static/**/*.{js,css}" "README.md" "docs/tasks.md"
 
 # Verifica formato sin modificar archivos (no requiere contenedor)
 lint:
     @[ -x {{DJLINT}} ] || { echo "Falta {{VENV}}. Ejecuta: just setup"; exit 1; }
     {{DJLINT}} . --check --indent 2 --ignore "H021,H030,H031,D018"
-    npx prettier --check "**/static/**/*.{js,css}" "README.md" "TASKS.md"
+    npx prettier --check "**/static/**/*.{js,css}" "README.md" "docs/tasks.md"
 
 # Ejecuta la suite de tests dentro del contenedor (vacía hasta cerrar F1.3)
 test *args:
