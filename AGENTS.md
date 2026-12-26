@@ -131,7 +131,7 @@ Una tarea está terminada cuando:
 
 | Ruta | Contenido |
 |---|---|
-| `TASKS.md` | Estado, fases y próximos pasos. Fuente de verdad del trabajo. |
+| `docs/tasks.md` | Estado, fases y próximos pasos. Fuente de verdad del trabajo (`planning/v1`). |
 | `docs/adr/` | Decisiones de arquitectura, escritas por el autor. |
 | `docs/templates/` | Esqueletos con preguntas. No se completan con IA. |
 | `docs/ai-log.md` | Registro de uso de IA por sesión. |

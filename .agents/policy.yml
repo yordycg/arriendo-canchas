@@ -7,7 +7,7 @@ merge: human
 # defiende el autor. `docs/database/**` queda fuera a proposito: su regla obliga
 # a actualizarlo en el mismo commit que el esquema.
 t1:
-  - TASKS.md
+  - docs/tasks.md
   - docs/ai-log.md
   - docs/templates/**
 limits: { lines: 60, files: 3 }
