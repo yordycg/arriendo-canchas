@@ -1,6 +1,46 @@
+"""Adaptador de bajo nivel para MySQL.
+
+Las vistas no deben importar este modulo: el acceso a datos vive en los
+repositorios y servicios de dominio de cada app. Aqui solo se concentran la
+conexion, las consultas parametrizadas y la lista blanca de tablas conocidas.
+"""
+
+from contextlib import contextmanager
+
 import pymysql
 from django.conf import settings
-from contextlib import contextmanager
+
+# Tablas reales definidas en src/database/sql/01_schema.sql. Cualquier
+# identificador dinamico debe pasar por allowed_table() antes de llegar a SQL.
+ALLOWED_TABLES = frozenset(
+    {
+        "estados_usuarios",
+        "estados_reservas",
+        "estados_quinchos",
+        "roles",
+        "membresias",
+        "tipos_canchas",
+        "tipos_penalizaciones",
+        "canchas",
+        "torneos",
+        "usuarios",
+        "quinchos",
+        "reservas_canchas",
+        "reservas_quinchos",
+        "equipos",
+        "equipos_usuarios",
+        "partidos",
+        "usuarios_penalizaciones",
+        "auditoria_login",
+    }
+)
+
+
+def allowed_table(table: str) -> str:
+    """Valida y retorna un nombre de tabla perteneciente a la lista blanca."""
+    if table not in ALLOWED_TABLES:
+        raise ValueError(f"Tabla no permitida: {table!r}")
+    return table
 
 
 class DatabaseManager:
@@ -17,29 +57,21 @@ class DatabaseManager:
             cursorclass=pymysql.cursors.DictCursor,
         )
 
-    """
-    contextmanager: decorador que nos permite transformar una función en un administrador de
-    recurso, se divide en 3 fase:
-    - Antes del 'yield': ejecutamos nuestro setup, configurar lo necesario para funcionar.
-    - En el 'yield': en este caso le prestamos el 'cursor' a la vista, para que ejecute
-    el código necesario.
-    - Después del 'yield': ejecutamos el cleanup, en este caso COMMIT/ROLLBACK/CLOSE.
-    """
     @contextmanager
     def transaction(self):
         """
         Administrador de contexto para transacciones manuales.
-        Permite ejecutar múltiples consultas dentro de una sola transacción
-        garantizando el commit o rollback automático.
+        Permite ejecutar multiples consultas dentro de una sola transaccion
+        garantizando el commit o rollback automatico.
         """
         connection = self.get_connection()
         cursor = connection.cursor()
         try:
             yield cursor
             connection.commit()
-        except Exception as e:
+        except Exception:
             connection.rollback()
-            raise e
+            raise
         finally:
             cursor.close()
             connection.close()
@@ -64,7 +96,7 @@ class DatabaseManager:
         cursor = connection.cursor()
 
         cursor.execute(query, params)
-        # Otener solo la 1era fila, y ya saber si existe un registro asociado.
+        # Obtener solo la 1era fila, y ya saber si existe un registro asociado.
         result = cursor.fetchone()
 
         cursor.close()
@@ -74,7 +106,7 @@ class DatabaseManager:
         return result is not None
 
     def get_all(self, query, params=None):
-        """Retorna todas la filas."""
+        """Retorna todas las filas."""
         connection = self.get_connection()
         cursor = connection.cursor()
 
