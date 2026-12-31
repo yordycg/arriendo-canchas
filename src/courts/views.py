@@ -1,49 +1,26 @@
+import logging
+
 from django.shortcuts import render, redirect
 from django.urls import reverse
-from database.db import DatabaseManager
 from authentication.decorators import login_required_manual, role_required
+from courts import services
+
+logger = logging.getLogger(__name__)
 
 
 @login_required_manual
 def court_list(request):
-    db = DatabaseManager()
     context = {}
 
     try:
-        query_all_canchas = """
-            SELECT
-                c.cancha_id,
-                c.nombre,
-                c.valor_hora,
-                c.tipo_superficie,
-                c.tipo_recinto,
-                tc.nombre as tipo_cancha
-            FROM canchas c
-            JOIN tipos_canchas tc ON c.tipo_cancha_id = tc.tipo_cancha_id
-            WHERE c.is_active = 1
-        """
-        courts = db.get_all(query_all_canchas)
-
-        query_all_quinchos = """
-            SELECT
-                q.quincho_id,
-                q.nombre,
-                q.valor_reserva,
-                q.solo_vip,
-                eq.nombre as estado
-            FROM quinchos q
-            JOIN estados_quinchos eq ON q.estado_quincho_id = eq.estado_quincho_id
-            WHERE q.is_active = 1
-        """
-        pavilions = db.get_all(query_all_quinchos)
-
+        infraestructura = services.listar_infraestructura()
         context = {
-            'canchas': courts,
-            'quinchos': pavilions
+            'canchas': infraestructura['canchas'],
+            'quinchos': infraestructura['quinchos']
         }
 
-    except Exception as e:
-        print(f"ERROR CRITICO DB [Canchas/Quinchos]: {str(e)}")
+    except Exception:
+        logger.exception("Error al cargar canchas/quinchos")
         context = {
             'sw_alert': {
                 'type': 'error',
@@ -58,11 +35,9 @@ def court_list(request):
 @login_required_manual
 @role_required(['Admin'])
 def court_create(request):
-    db = DatabaseManager()
     context = {}
 
-    tipos_canchas = db.get_all(
-        "SELECT tipo_cancha_id, nombre FROM tipos_canchas WHERE is_active = 1")
+    tipos_canchas = services.listar_tipos_canchas()
     superficies = ['Pasto Sintetico', 'Pasto Natural',
                    'Arcilla', 'Cemento', 'Parquet', 'Baldosa']
     recintos = ['Abierto', 'Semi-techado', 'Cerrado']
@@ -82,13 +57,13 @@ def court_create(request):
         tipo_cancha_id = request.POST.get('tipo_cancha_id')
 
         try:
-            query = """
-                INSERT INTO canchas (nombre, valor_hora, tipo_superficie, tipo_recinto, tipo_cancha_id)
-                VALUES (%s, %s, %s, %s, %s)
-            """
-            params = (nombre, valor_hora, tipo_superficie,
-                      tipo_recinto, tipo_cancha_id)
-            db.execute(query, params)
+            services.crear_cancha(
+                nombre,
+                valor_hora,
+                tipo_superficie,
+                tipo_recinto,
+                tipo_cancha_id,
+            )
 
             context = {
                 'sw_alert': {
@@ -100,8 +75,8 @@ def court_create(request):
             }
             return render(request, 'courts/court_form.html', context)
 
-        except Exception as e:
-            print(f"ERROR DB [Crear Cancha]: {str(e)}")
+        except Exception:
+            logger.exception("Error al crear cancha")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -118,11 +93,9 @@ def court_create(request):
 @login_required_manual
 @role_required(['Admin'])
 def pavilion_create(request):
-    db = DatabaseManager()
     context = {}
 
-    estados = db.get_all(
-        "SELECT estado_quincho_id, nombre FROM estados_quinchos")
+    estados = services.listar_estados_quinchos()
 
     def get_dropdown_data():
         return {'estados': estados}
@@ -134,12 +107,7 @@ def pavilion_create(request):
         estado_quincho_id = request.POST.get('estado_quincho_id')
 
         try:
-            query = """
-                INSERT INTO quinchos (nombre, valor_reserva, solo_vip, estado_quincho_id)
-                VALUES (%s, %s, %s, %s)
-            """
-            params = (nombre, valor_reserva, solo_vip, estado_quincho_id)
-            db.execute(query, params)
+            services.crear_quincho(nombre, valor_reserva, solo_vip, estado_quincho_id)
 
             context = {
                 'sw_alert': {
@@ -151,8 +119,8 @@ def pavilion_create(request):
             }
             return render(request, 'courts/pavilion_form.html', context)
 
-        except Exception as e:
-            print(f"ERROR DB [Crear Quincho]: {str(e)}")
+        except Exception:
+            logger.exception("Error al crear quincho")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -169,12 +137,10 @@ def pavilion_create(request):
 @login_required_manual
 @role_required(['Admin'])
 def court_update(request, cancha_id):
-    db = DatabaseManager()
     context = {}
 
     # Datos para selects
-    tipos_canchas = db.get_all(
-        "SELECT tipo_cancha_id, nombre FROM tipos_canchas WHERE is_active = 1")
+    tipos_canchas = services.listar_tipos_canchas()
     superficies = ['Pasto Sintético', 'Pasto Natural',
                    'Arcilla', 'Cemento', 'Parquet', 'Baldosa']
     recintos = ['Abierto', 'Semi-techado', 'Cerrado']
@@ -194,14 +160,14 @@ def court_update(request, cancha_id):
         tipo_cancha_id = request.POST.get('tipo_cancha_id')
 
         try:
-            query = """
-                UPDATE canchas
-                SET nombre=%s, valor_hora=%s, tipo_superficie=%s, tipo_recinto=%s, tipo_cancha_id=%s
-                WHERE cancha_id=%s
-            """
-            params = (nombre, valor_hora, tipo_superficie,
-                      tipo_recinto, tipo_cancha_id, cancha_id)
-            db.execute(query, params)
+            services.actualizar_cancha(
+                cancha_id,
+                nombre,
+                valor_hora,
+                tipo_superficie,
+                tipo_recinto,
+                tipo_cancha_id,
+            )
 
             context = {
                 'sw_alert': {
@@ -213,8 +179,8 @@ def court_update(request, cancha_id):
             }
             return render(request, 'courts/court_form.html', context)
 
-        except Exception as e:
-            print(f"ERROR DB [Actualizar Cancha]: {str(e)}")
+        except Exception:
+            logger.exception("Error al actualizar cancha")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -232,12 +198,11 @@ def court_update(request, cancha_id):
 
     # Metodo GET: Buscar datos actuales
     try:
-        cancha = db.get_one(
-            "SELECT * FROM canchas WHERE cancha_id = %s", (cancha_id,))
+        cancha = services.obtener_cancha(cancha_id)
         if not cancha:
             return redirect('courts:court_list')
-    except Exception as e:
-        print(f"Error al buscar cancha: {e}")
+    except Exception:
+        logger.exception("Error al buscar cancha")
         return redirect('courts:court_list')
 
     context = {
@@ -250,11 +215,9 @@ def court_update(request, cancha_id):
 @login_required_manual
 @role_required(['Admin'])
 def pavilion_update(request, quincho_id):
-    db = DatabaseManager()
     context = {}
 
-    estados = db.get_all(
-        "SELECT estado_quincho_id, nombre FROM estados_quinchos")
+    estados = services.listar_estados_quinchos()
 
     def get_dropdown_data():
         return {'estados': estados}
@@ -266,14 +229,13 @@ def pavilion_update(request, quincho_id):
         estado_quincho_id = request.POST.get('estado_quincho_id')
 
         try:
-            query = """
-                UPDATE quinchos
-                SET nombre=%s, valor_reserva=%s, solo_vip=%s, estado_quincho_id=%s
-                WHERE quincho_id=%s
-            """
-            params = (nombre, valor_reserva, solo_vip,
-                      estado_quincho_id, quincho_id)
-            db.execute(query, params)
+            services.actualizar_quincho(
+                quincho_id,
+                nombre,
+                valor_reserva,
+                solo_vip,
+                estado_quincho_id,
+            )
 
             context = {
                 'sw_alert': {
@@ -285,8 +247,8 @@ def pavilion_update(request, quincho_id):
             }
             return render(request, 'courts/pavilion_form.html', context)
 
-        except Exception as e:
-            print(f"ERROR DB [Actualizar Quincho]: {str(e)}")
+        except Exception:
+            logger.exception("Error al actualizar quincho")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -304,12 +266,11 @@ def pavilion_update(request, quincho_id):
 
     # Metodo GET: Buscar datos actuales
     try:
-        quincho = db.get_one(
-            "SELECT * FROM quinchos WHERE quincho_id = %s", (quincho_id,))
+        quincho = services.obtener_quincho(quincho_id)
         if not quincho:
             return redirect('courts:court_list')
-    except Exception as e:
-        print(f"Error al buscar quincho: {e}")
+    except Exception:
+        logger.exception("Error al buscar quincho")
         return redirect('courts:court_list')
 
     context = {
@@ -323,12 +284,10 @@ def pavilion_update(request, quincho_id):
 @role_required(['Admin'])
 def court_delete(request, cancha_id):
     try:
-        db = DatabaseManager()
         # Soft-delete: marcar como inactivo
-        db.execute(
-            "UPDATE canchas SET is_active = 0 WHERE cancha_id = %s", (cancha_id,))
-    except Exception as e:
-        print(f"ERROR DB [Eliminar Cancha]: {str(e)}")
+        services.eliminar_cancha(cancha_id)
+    except Exception:
+        logger.exception("Error al eliminar cancha")
 
     return redirect('courts:court_list')
 
@@ -337,11 +296,9 @@ def court_delete(request, cancha_id):
 @role_required(['Admin'])
 def pavilion_delete(request, quincho_id):
     try:
-        db = DatabaseManager()
         # Soft-delete: marcar como inactivo
-        db.execute(
-            "UPDATE quinchos SET is_active = 0 WHERE quincho_id = %s", (quincho_id,))
-    except Exception as e:
-        print(f"ERROR DB [Eliminar Quincho]: {str(e)}")
+        services.eliminar_quincho(quincho_id)
+    except Exception:
+        logger.exception("Error al eliminar quincho")
 
     return redirect(reverse('courts:court_list') + '?tab=pavilions')

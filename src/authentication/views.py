@@ -1,10 +1,11 @@
+import logging
+
 from django.shortcuts import redirect, render
-from django.http import HttpResponse
 from django.contrib.auth.hashers import check_password, make_password
 from django.urls import reverse
-from database.db import DatabaseManager
+from authentication import services
 
-# Create your views here.
+logger = logging.getLogger(__name__)
 
 
 def login_view(request):
@@ -25,33 +26,14 @@ def login_view(request):
         password_login = request.POST.get('password')
         user_found = None
         context = {}
-        db = DatabaseManager()
 
         # Buscar el usuario en la DB
         try:
             # Necesitamos un LEFT JOIN para 'membresías' porque tenemos algunos
             # roles que permiten valores NULL, pero de igual forma debemos obtenerlos
-            query_search_user = """
-                SELECT
-                    rut,
-                    nombres,
-                    CONCAT(apellido_p, ' ', apellido_m) AS apellidos,
-                    email,
-                    password,
-                    intentos_fallidos,
-                    estado_usuario_id,
-                    r.nombre AS rol_nombre,
-                    m.nombre AS membresia_nombre
-                FROM usuarios u
-                INNER JOIN roles r ON u.rol_id = r.rol_id
-                LEFT JOIN membresias m ON u.membresia_id = m.membresia_id
-                WHERE (u.email = %s OR u.rut = %s) AND u.is_active = 1;
-            """
-
-            user_found = db.get_one(
-                query_search_user, (usuario_login, usuario_login))
-        except Exception as e:
-            print(f"ERROR CRITICO DB [Buscar Usuario]: {str(e)}")
+            user_found = services.buscar_usuario_login(usuario_login)
+        except Exception:
+            logger.exception("Error crítico al buscar usuario en login")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -63,19 +45,11 @@ def login_view(request):
 
         # Paso 3: funcion para registrar una auditoria
         def insert_auditoria(usuario_ingresado, estado_login, password_ingresada=None):
-            try:
-                query_auditoria = """
-                    INSERT INTO auditoria_login
-                    (usuario, estado_login, password_ingresada)
-                    VALUES (%s, %s, %s);
-                """
-
-                db.execute(query_auditoria, (usuario_ingresado,
-                           estado_login, password_ingresada))
-            except Exception as e:
-                print(
-                    f"ADVERTENCIA DB [Auditoria]: No se pudo guardar el registro: {str(e)}")
-                pass
+            services.registrar_auditoria(
+                usuario_ingresado,
+                estado_login,
+                password_ingresada,
+            )
 
         # Paso 4: manejar los diferentes casos respecto al resultado de la busqueda del usuario en DB
         # CASO 1: usuario NO registrado en la DB
@@ -147,28 +121,12 @@ def login_view(request):
 
             try:
                 # Actualizar contador de intentos fallidos en la DB
-                query_update_intentos_fallidos = """
-                    UPDATE usuarios
-                    SET intentos_fallidos = %s
-                    WHERE rut = %s;
-                """
-                db.execute(query_update_intentos_fallidos,
-                           (nuevos_intentos, user_found['rut']))
-
-                # Bloqueo por seguridad al tener mas de 3 intentos fallidos
-                if nuevos_intentos >= 3:
-                    query_update_estado_usuario = """
-                        UPDATE usuarios
-                        SET estado_usuario_id = 4
-                        WHERE rut = %s;
-                    """
-
-                    db.execute(query_update_estado_usuario,
-                               (user_found['rut'],))
-            except Exception as e:
-                print(
-                    f"ADVERTENCIA DB [Actualizar Intentos]: No se pueden actualizar los intentos: {str(e)}")
-                pass
+                services.registrar_intento_fallido(
+                    user_found['rut'],
+                    nuevos_intentos,
+                )
+            except Exception:
+                logger.exception("No se pudieron actualizar los intentos fallidos")
 
             context = {
                 'sw_alert': {
@@ -186,18 +144,9 @@ def login_view(request):
 
             # Actualizar intentos_fallidos a 0
             try:
-                query_update_intentos_fallidos = """
-                    UPDATE usuarios
-                    SET intentos_fallidos = 0
-                    WHERE rut = %s;
-                """
-
-                db.execute(query_update_intentos_fallidos,
-                           (user_found['rut'],))
-            except Exception as e:
-                print(
-                    f"ADVERTENCIA DB [Actualizar Intentos]: No se pueden actualizar los intentos: {str(e)}")
-                pass
+                services.restablecer_intentos(user_found['rut'])
+            except Exception:
+                logger.exception("No se pudieron restablecer los intentos fallidos")
 
             # Crear SESION
             request.session['user_rut'] = user_found['rut']
@@ -236,7 +185,6 @@ def register_view(request):
         if rol_actual == 'Cliente':
             return redirect('core:cliente_dash')
 
-    message = None
     context = {}
 
     if request.method == 'POST':
@@ -248,14 +196,10 @@ def register_view(request):
         email = request.POST.get('email')
         password = request.POST.get('password')
 
-        db = DatabaseManager()
-
         try:
             # Validar duplicados
-            valid_rut = db.exists(
-                'SELECT rut FROM usuarios WHERE rut = %s;', (rut,))
-            valid_email = db.exists(
-                'SELECT email FROM usuarios WHERE email = %s;', (email,))
+            valid_rut = services.existe_rut(rut)
+            valid_email = services.existe_email(email)
 
             if valid_rut:
                 context = {
@@ -276,15 +220,14 @@ def register_view(request):
             else:
                 # Registrar usuario
                 password_hashed = make_password(password)
-
-                query_add_user = """
-                    INSERT INTO usuarios
-                    (rut, nombres, apellido_p, apellido_m, email, password, estado_usuario_id, rol_id, membresia_id)
-                    VALUES (%s, %s, %s, %s, %s, %s, 1, 3, 1)
-                """
-
-                db.execute(query_add_user, (rut, nombres, apellido_p,
-                           apellido_m, email, password_hashed))
+                services.registrar_usuario(
+                    rut,
+                    nombres,
+                    apellido_p,
+                    apellido_m,
+                    email,
+                    password_hashed,
+                )
 
                 context = {
                     'sw_alert': {
@@ -294,8 +237,8 @@ def register_view(request):
                         'redirect': reverse('authentication:login')
                     }
                 }
-        except Exception as e:
-            print(f"ERROR CRITICO [Registrar Usuario]: {str(e)}")
+        except Exception:
+            logger.exception("Error crítico al registrar usuario")
             context = {
                 'sw_alert': {
                     'type': 'error',

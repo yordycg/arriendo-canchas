@@ -86,10 +86,10 @@ lint:
     {{DJLINT}} . --check --indent 2 --ignore "H021,H030,H031,D018"
     npx prettier --check "**/static/**/*.{js,css}" "README.md" "docs/tasks.md"
 
-# Ejecuta la suite de tests dentro del contenedor (vacía hasta cerrar F1.3)
+# Ejecuta la suite de tests dentro del contenedor (por defecto descubre src/)
 test *args:
     @{{COMPOSE}} compose exec app true 2>/dev/null || { echo "El contenedor no está corriendo. Ejecuta: just up"; exit 1; }
-    {{COMPOSE}} compose exec app python manage.py test {{args}}
+    {{COMPOSE}} compose exec app python manage.py test {{ if args == "" { "src" } else { args } }}
 
 # Gate previo a commit: lint (host) + tests (contenedor)
 check: lint test
