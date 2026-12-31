@@ -1,32 +1,25 @@
+import logging
+
 from django.shortcuts import render, redirect
 from django.urls import reverse
-from database.db import DatabaseManager
 from authentication.decorators import login_required_manual, role_required
+from memberships import services
+
+logger = logging.getLogger(__name__)
 
 
 @login_required_manual
 def membership_list(request):
-    db = DatabaseManager()
     context = {}
 
     try:
-        query_all_membresias = """
-            SELECT
-                membresia_id,
-                nombre,
-                porcentaje_descuento,
-                costo_mensual,
-                is_active
-            FROM membresias
-            WHERE is_active = 1
-        """
-        memberships = db.get_all(query_all_membresias)
+        memberships = services.listar_membresias()
 
         context = {
             'membresias': memberships
         }
-    except Exception as e:
-        print(f"ERROR CRITICO DB [Membresías]: {str(e)}")
+    except Exception:
+        logger.exception("Error al cargar membresías")
         context = {
             'sw_alert': {
                 'type': 'error',
@@ -40,7 +33,6 @@ def membership_list(request):
 @login_required_manual
 @role_required(['Admin'])
 def membership_create(request):
-    db = DatabaseManager()
     context = {}
 
     if request.method == 'POST':
@@ -49,12 +41,7 @@ def membership_create(request):
         costo_mensual = float(request.POST.get('costo_mensual', 0.0))
 
         try:
-            query_add_membership = """
-                INSERT INTO membresias (nombre, porcentaje_descuento, costo_mensual)
-                VALUES (%s, %s, %s)
-            """
-            params = (nombre, porcentaje_descuento, costo_mensual)
-            db.execute(query_add_membership, params)
+            services.crear_membresia(nombre, porcentaje_descuento, costo_mensual)
 
             context = {
                 'sw_alert': {
@@ -65,8 +52,8 @@ def membership_create(request):
                 }
             }
             return render(request, 'memberships/membership_form.html', context)
-        except Exception as e:
-            print(f"ERROR DB [Crear Membresía]: {str(e)}")
+        except Exception:
+            logger.exception("Error al crear membresía")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -80,7 +67,6 @@ def membership_create(request):
 @login_required_manual
 @role_required(['Admin'])
 def membership_update(request, membresia_id):
-    db = DatabaseManager()
     context = {}
 
     if request.method == 'POST':
@@ -89,14 +75,12 @@ def membership_update(request, membresia_id):
         costo_mensual = float(request.POST.get('costo_mensual', 0.0))
 
         try:
-            query_update_membership = """
-                UPDATE membresias
-                SET nombre=%s, porcentaje_descuento=%s, costo_mensual=%s
-                WHERE membresia_id=%s
-            """
-            params = (nombre, porcentaje_descuento,
-                      costo_mensual, membresia_id)
-            db.execute(query_update_membership, params)
+            services.actualizar_membresia(
+                membresia_id,
+                nombre,
+                porcentaje_descuento,
+                costo_mensual,
+            )
 
             context = {
                 'sw_alert': {
@@ -107,8 +91,8 @@ def membership_update(request, membresia_id):
                 }
             }
             return render(request, 'memberships/membership_form.html', context)
-        except Exception as e:
-            print(f"ERROR DB [Actualizar Membresía]: {str(e)}")
+        except Exception:
+            logger.exception("Error al actualizar membresía")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -125,12 +109,11 @@ def membership_update(request, membresia_id):
 
     # Metodo GET: Buscar datos actuales
     try:
-        query_search_membership = "SELECT * FROM membresias WHERE membresia_id = %s"
-        membresia = db.get_one(query_search_membership, (membresia_id,))
+        membresia = services.obtener_membresia(membresia_id)
         if not membresia:
             return redirect('memberships:membership_list')
-    except Exception as e:
-        print(f"Error al buscar membresía: {e}")
+    except Exception:
+        logger.exception("Error al buscar membresía")
         return redirect('memberships:membership_list')
 
     context = {
@@ -143,12 +126,10 @@ def membership_update(request, membresia_id):
 @role_required(['Admin'])
 def membership_delete(request, membresia_id):
     try:
-        db = DatabaseManager()
         # Soft-delete: marcar como inactivo
-        db.execute(
-            "UPDATE membresias SET is_active = 0 WHERE membresia_id = %s", (membresia_id,))
-    except Exception as e:
-        print(f"ERROR DB [Eliminar Membresía]: {str(e)}")
+        services.eliminar_membresia(membresia_id)
+    except Exception:
+        logger.exception("Error al eliminar membresía")
 
     return redirect('memberships:membership_list')
 
@@ -156,25 +137,12 @@ def membership_delete(request, membresia_id):
 @login_required_manual
 @role_required(['Cliente'])
 def my_benefits(request):
-    db = DatabaseManager()
     rut = request.session.get('user_rut')
     context = {}
 
     try:
         # Buscamos al usuario y su membresía
-        query_user_plan = """
-            SELECT
-                u.nombres,
-                u.apellido_p,
-                u.apellido_m,
-                m.nombre as plan_nombre,
-                m.porcentaje_descuento,
-                m.costo_mensual
-            FROM usuarios u
-            LEFT JOIN membresias m ON u.membresia_id = m.membresia_id
-            WHERE u.rut = %s
-        """
-        user_data = db.get_one(query_user_plan, (rut,))
+        user_data = services.obtener_beneficios_usuario(rut)
 
         # Si por alguna razón no tiene membresía (ej. Admin), asignamos valores por defecto
         if not user_data or not user_data.get('plan_nombre'):
@@ -188,15 +156,14 @@ def my_benefits(request):
             }
 
         # Obtenemos todos los planes activos para mostrar la comparativa
-        all_plans = db.get_all(
-            "SELECT * FROM membresias WHERE is_active = 1 ORDER BY porcentaje_descuento ASC")
+        all_plans = services.listar_planes_activos()
 
         context = {
             'user_data': user_data,
             'all_plans': all_plans
         }
-    except Exception as e:
-        print(f"ERROR DB [Mis Beneficios]: {str(e)}")
+    except Exception:
+        logger.exception("Error al cargar beneficios del usuario")
         context = {
             'sw_alert': {
                 'type': 'error',
