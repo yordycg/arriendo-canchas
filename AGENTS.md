@@ -94,7 +94,7 @@ Al cerrar cada sesión de trabajo:
 
 1. Pide al autor que explique el diff en voz alta, sin mirar el editor.
 2. Hazle **una** pregunta de defensa sobre la parte más difícil del cambio.
-3. Registra la sesión en `docs/ai-log.md`: qué se delegó, qué escribió él, qué se reescribió.
+3. Cuando el hito se califique (entrega revisada y defendida), regístralo en `docs/ai-log.md`: qué se delegó, qué escribió él, qué se reescribió. No se registran filas por sesión suelta.
 
 Si no puede responder, la tarea queda abierta. No la marques como terminada.
 
@@ -134,7 +134,7 @@ Una tarea está terminada cuando:
 | `docs/tasks.md` | Estado, fases y próximos pasos. Fuente de verdad del trabajo (`planning/v1`). |
 | `docs/adr/` | Decisiones de arquitectura, escritas por el autor. |
 | `docs/templates/` | Esqueletos con preguntas. No se completan con IA. |
-| `docs/ai-log.md` | Registro de uso de IA por sesión. |
+| `docs/ai-log.md` | Registro de uso de IA por hitos calificados. |
 | `docs/caso-de-estudio.md` | Evidencia pública del proyecto. |
 | `docs/database/` | Reglas de negocio, entidades, relaciones y diagrama. |
 | `src/database/sql/` | Esquema y semillas. |
