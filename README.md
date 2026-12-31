@@ -77,6 +77,21 @@ python manage.py runserver
 
 ---
 
+## Variables de Entorno
+
+`.env` no se versiona (está en `.gitignore`). `just setup` lo crea a partir de `.env.example`; completa los valores locales sin commitearlos. El placeholder de `SECRET_KEY` es solo para desarrollo: genera una clave propia fuera de ese entorno.
+
+| Variable                                              | Uso                                                                                |
+| :---------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| `SECRET_KEY`                                          | Clave de Django; `settings.py` la lee del entorno y falla si falta.                |
+| `DEBUG`                                               | Modo de depuración (`True`/`False`); por defecto `False` si no se define.          |
+| `DB_NAME`, `DB_USER`, `DB_PASS`, `DB_HOST`, `DB_PORT` | Conexión MySQL de Django y del contenedor `db`.                                    |
+| `DB_TYPE`                                             | Tipo de motor declarado en `.env.example` (no lo lee `settings.py`).               |
+| `ALLOWED_HOSTS`                                       | Hosts previstos para `.env.example`; `settings.py` aún fija `["*"]` en desarrollo. |
+| `COMPOSE_PROJECT_NAME`                                | Nombre de proyecto de Compose.                                                     |
+
+---
+
 ## Herramientas de Desarrollo
 
 La ejecución vive en el contenedor; el lint y los hooks viven en tu máquina. Las dependencias están separadas justamente para que la imagen no cargue herramientas de desarrollo.
