@@ -1,47 +1,28 @@
+import logging
+
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.http import HttpResponse
 from django.contrib.auth.hashers import make_password, check_password
-from database.db import DatabaseManager
 from authentication.decorators import login_required_manual, role_required
+from users import services
 
-# Create your views here.
+logger = logging.getLogger(__name__)
 
 
 @login_required_manual
 @role_required(['Admin', 'Recepcionista'])
 def user_list(request):
-    db = DatabaseManager()
     context = {}
 
     try:
-        query_all_usuarios = """
-            SELECT
-                u.rut,
-                u.nombres,
-                u.apellido_p,
-                u.apellido_m,
-                u.sexo,
-                u.telefono,
-                u.email,
-                eu.nombre as estado_usuario,
-                r.nombre as rol,
-                COALESCE(m.nombre, 'Sin Membresia') AS membresia -- COALESCE por si es NULL
-            FROM usuarios u
-            JOIN roles r ON u.rol_id = r.rol_id
-            JOIN estados_usuarios eu ON u.estado_usuario_id = eu.estado_usuario_id
-            LEFT JOIN membresias m ON u.membresia_id = m.membresia_id
-            WHERE u.is_active = 1; -- Solo usuarios activos
-        """
-
-        users = db.get_all(query_all_usuarios)
+        users = services.listar_usuarios()
 
         context = {
             'usuarios': users
         }
         return render(request, 'users/home.html', context)
-    except Exception as e:
-        print(f"ERROR CRITICO DB [Usuarios]: {str(e)}")
+    except Exception:
+        logger.exception("Error al cargar usuarios")
         context = {
             'sw_alert': {
                 'type': 'error',
@@ -55,19 +36,10 @@ def user_list(request):
 @login_required_manual
 @role_required(['Admin'])
 def user_create(request):
-    db = DatabaseManager()
-    context = {}
-    roles = db.get_all('SELECT rol_id, nombre FROM roles;')
-    estados_usuarios = db.get_all(
-        'SELECT estado_usuario_id, nombre FROM estados_usuarios;')
-    membresias = db.get_all('SELECT membresia_id, nombre FROM membresias;')
+    dropdown_data = services.obtener_dropdowns()
 
     def get_dropdown_data():
-        return {
-            'roles': roles,
-            'estados': estados_usuarios,
-            'membresias': membresias
-        }
+        return dropdown_data
 
     if request.method == 'POST':
         rut = request.POST.get('rut')
@@ -92,31 +64,30 @@ def user_create(request):
 
         try:
             # Validar que no exista el 'rut' a ingresar
-            query_validar_rut = 'SELECT * FROM usuarios WHERE rut = %s;'
-
-            if db.exists(query_validar_rut, (rut,)):
+            if services.existe_rut(rut):
                 context = {
                     'sw_alert': {
                         'type': 'error',
                         'title': 'Rut Existente',
                         'message': 'Ya existe un registro asociado a ese RUT.'
                     },
-                    # Recargar los selects:
-                    # Usamos el operador '**' para desempaquetar los diccionarios en python,
-                    # Asi podemos vaciar el contenido de un diccionario dentro de otro diccionario.
                     **get_dropdown_data()
                 }
                 return render(request, 'users/user_form.html', context)
             else:
-                query_add_user = """
-                    INSERT INTO usuarios
-                    (rut, nombres, apellido_p, apellido_m, email, password, sexo, telefono, estado_usuario_id, rol_id, membresia_id)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s);
-                """
-                params = (rut, nombres, apellido_p, apellido_m, email, password_hashed,
-                          sexo, telefono, estado_usuario_id, rol_id, membresia_id)
-
-                db.execute(query_add_user, params)
+                services.crear_usuario(
+                    rut,
+                    nombres,
+                    apellido_p,
+                    apellido_m,
+                    email,
+                    password_hashed,
+                    sexo,
+                    telefono,
+                    estado_usuario_id,
+                    rol_id,
+                    membresia_id,
+                )
 
                 context = {
                     'sw_alert': {
@@ -127,9 +98,8 @@ def user_create(request):
                     }
                 }
                 return render(request, 'users/user_form.html', context)
-        except Exception as e:
-            print(
-                f"ERROR DB [Crear Usuario]: {str(e)}")
+        except Exception:
+            logger.exception("Error al crear usuario")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -148,36 +118,21 @@ def user_create(request):
 @role_required(['Admin'])
 def user_delete(request, rut):
     try:
-        pass
-        db = DatabaseManager()
-
         # SOFT-DELETE: marcar como inactivo
-        query_delete = "UPDATE usuarios SET is_active = 0 WHERE rut = %s;"
-
-        db.execute(query_delete, (rut,))
+        services.eliminar_usuario(rut)
 
         return redirect('users:user_list')
-    except Exception as e:
-        print(f"ADVERTENCIA DB [Eliminar Usuario]: {str(e)}")
-        pass
+    except Exception:
+        logger.exception("Error al eliminar usuario")
 
 
 @login_required_manual
 @role_required(['Admin'])
 def user_update(request, rut):
-    db = DatabaseManager()
-    context = {}
-    roles = db.get_all('SELECT rol_id, nombre FROM roles;')
-    estado_usuarios = db.get_all(
-        'SELECT estado_usuario_id, nombre FROM estados_usuarios;')
-    membresias = db.get_all('SELECT membresia_id, nombre FROM membresias;')
+    dropdown_data = services.obtener_dropdowns()
 
     def get_dropdown_data():
-        return {
-            'roles': roles,
-            'estados': estado_usuarios,
-            'membresias': membresias
-        }
+        return dropdown_data
 
     # Gestionar el guardado en la db
     if request.method == 'POST':
@@ -201,33 +156,24 @@ def user_update(request, rut):
             membresia_id = int(membresia_raw) if membresia_raw else 1
 
         try:
-            # Lógica para actualización opcional de password
+            password_hashed = None
             if password and password.strip():
                 # Si el admin escribió una nueva password, la hasheamos e incluimos
                 password_hashed = make_password(password)
-                query_update = """
-                    UPDATE usuarios
-                    SET nombres=%s, apellido_p=%s, apellido_m=%s,
-                    email=%s, sexo=%s, telefono=%s,
-                    estado_usuario_id=%s, rol_id=%s, membresia_id=%s,
-                    password=%s
-                    WHERE rut=%s;
-                """
-                params = (nombres, apellido_p, apellido_m, email, sexo, telefono,
-                          estado_usuario_id, rol_id, membresia_id, password_hashed, rut)
-            else:
-                # Si el campo está vacío, NO tocamos la password actual
-                query_update = """
-                    UPDATE usuarios
-                    SET nombres=%s, apellido_p=%s, apellido_m=%s,
-                    email=%s, sexo=%s, telefono=%s,
-                    estado_usuario_id=%s, rol_id=%s, membresia_id=%s
-                    WHERE rut=%s;
-                """
-                params = (nombres, apellido_p, apellido_m, email, sexo, telefono,
-                          estado_usuario_id, rol_id, membresia_id, rut)
 
-            db.execute(query_update, params)
+            services.actualizar_usuario(
+                rut,
+                nombres,
+                apellido_p,
+                apellido_m,
+                email,
+                sexo,
+                telefono,
+                estado_usuario_id,
+                rol_id,
+                membresia_id,
+                password_hashed=password_hashed,
+            )
 
             context = {
                 'sw_alert': {
@@ -238,8 +184,8 @@ def user_update(request, rut):
                 }
             }
             return render(request, 'users/user_form.html', context)
-        except Exception as e:
-            print(f"Error al actualizar [Usuario]: {str(e)}")
+        except Exception:
+            logger.exception("Error al actualizar usuario")
             context = {
                 'sw_alert': {
                     'type': 'error',
@@ -258,17 +204,12 @@ def user_update(request, rut):
 
     # Gestionar para obtener los datos de la db, metodo GET
     try:
-        query_search_user = """
-            SELECT * FROM usuarios
-            WHERE rut = %s;
-        """
-
-        user_found = db.get_one(query_search_user, (rut,))
+        user_found = services.obtener_usuario(rut)
 
         if not user_found:
             return redirect('users:user_list')
-    except Exception as e:
-        print(f"Error al buscar [Usuario]: {str(e)}")
+    except Exception:
+        logger.exception("Error al buscar usuario")
         user_found = None
 
     context = {
@@ -281,28 +222,18 @@ def user_update(request, rut):
 
 @login_required_manual
 def profile(request):
-    db = DatabaseManager()
     user_rut = request.session.get('user_rut')
     context = {}
 
     # Obtener datos actuales del usuario (para el GET y para validar pass en POST)
     try:
-        query_user = """
-            SELECT
-                u.rut, u.nombres, u.apellido_p, u.apellido_m,
-                u.email, u.telefono, u.password,
-                r.nombre as rol, m.nombre as membresia
-            FROM usuarios u
-            JOIN roles r ON u.rol_id = r.rol_id
-            LEFT JOIN membresias m ON u.membresia_id = m.membresia_id
-            WHERE u.rut = %s
-        """
-        user_found = db.get_one(query_user, (user_rut,))
+        user_found = services.obtener_perfil(user_rut)
         context = {
             'usuario': user_found
         }
-    except Exception as e:
-        print(f"ERROR DB [Cargar Perfil]: {str(e)}")
+    except Exception:
+        logger.exception("Error al cargar perfil")
+        user_found = None
 
     if request.method == 'POST':
         telefono = request.POST.get('telefono')
@@ -313,10 +244,7 @@ def profile(request):
 
         # VALIDACIÓN 1: Email duplicado en otro usuario
         try:
-            email_exists = db.get_one(
-                "SELECT rut FROM usuarios WHERE email = %s AND rut != %s",
-                (email, user_rut)
-            )
+            email_exists = services.email_en_uso(email, user_rut)
             if email_exists:
                 context = {
                     'sw_alert': {
@@ -327,8 +255,8 @@ def profile(request):
                     'usuario': user_found
                 }
                 return render(request, 'users/profile.html', context)
-        except Exception as e:
-            print(f"ERROR DB [Validar Email]: {str(e)}")
+        except Exception:
+            logger.exception("Error al validar email de perfil")
 
         # VALIDACIÓN 2: Si intenta cambiar password, validar campos
         if current_password or new_password or confirm_password:
@@ -368,12 +296,14 @@ def profile(request):
             # Actualizar con Password
             try:
                 hashed_password = make_password(new_password)
-                db.execute(
-                    "UPDATE usuarios SET telefono = %s, email = %s, password = %s WHERE rut = %s",
-                    (telefono, email, hashed_password, user_rut)
+                services.actualizar_perfil(
+                    telefono,
+                    email,
+                    user_rut,
+                    password_hashed=hashed_password,
                 )
-            except Exception as e:
-                print(f"ERROR DB [Update Perfil Pass]: {str(e)}")
+            except Exception:
+                logger.exception("Error al actualizar contraseña de perfil")
                 context = {
                     'sw_alert': {
                         'type': 'error',
@@ -385,12 +315,9 @@ def profile(request):
         else:
             # ACTUALIZACIÓN 3: Solo datos básicos (sin password)
             try:
-                db.execute(
-                    "UPDATE usuarios SET telefono = %s, email = %s WHERE rut = %s",
-                    (telefono, email, user_rut)
-                )
-            except Exception as e:
-                print(f"ERROR DB [Update Perfil Base]: {str(e)}")
+                services.actualizar_perfil(telefono, email, user_rut)
+            except Exception:
+                logger.exception("Error al actualizar datos de perfil")
                 context = {
                     'sw_alert': {
                         'type': 'error',
